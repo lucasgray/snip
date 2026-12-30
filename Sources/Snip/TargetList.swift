@@ -111,12 +111,14 @@ final class TargetList: NSView, NSTableViewDataSource, NSTableViewDelegate {
     }
 
     func tableViewSelectionDidChange(_ notification: Notification) {
+        Motion.crossfade(self)
         onChange()
     }
 
     private func filter() {
         let current = selected?.sessionId
         visible = targets.filter { $0.matches(query) }
+        Motion.crossfade(self)
         table.reloadData()
         select(row: visible.firstIndex { $0.sessionId == current } ?? 0)
     }

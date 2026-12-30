@@ -17,6 +17,8 @@ Needs macOS 14 or later, Xcode, and Claude Code. From the cloned folder:
 
 macOS asks for Screen Recording access on the first snip. Allow it, then reopen Snip. Sessions that were already open need a restart to load the plugin.
 
+To use ⌘⇧4, first turn off "Save picture of selected area as a file" in System Settings → Keyboard → Keyboard Shortcuts → Screenshots. Otherwise macOS keeps that shortcut.
+
 `install.sh` signs with your Apple Development certificate. Without one, run `SNIP_SIGN_IDENTITY=- ./install.sh`; macOS will then ask for Screen Recording again after each rebuild.
 
 Snip reads the session records Claude Code and the Claude desktop app keep on disk. Those formats are not documented, so an update can break the session list.
@@ -25,11 +27,13 @@ Snip reads the session records Claude Code and the Claude desktop app keep on di
 
 | Where | Key | Does |
 | --- | --- | --- |
-| Anywhere | ⌥⇧4, ⌥⇧S, or click the scissors in the menu bar | Take a snip (Space switches to whole windows) |
+| Anywhere | ⌘⇧4, ⌥⇧4, ⌥⇧S, or click the scissors in the menu bar | Take a snip (Space switches to whole windows) |
 | Image | A, T, S, B | Arrow, text bubble, strikeout, box |
+| Text bubble | Return / ⇧Return | Finish / new line |
 | Image | Drag a mark | Move it (grab a box by its outline) |
 | Image | Drag a handle | Re-point a bubble or arrow, resize a box or strikeout |
-| Image | 1 to 5 | Pink, cyan, purple, lime, yellow |
+| Image | 1 to 9 | Pick a color; the first one is the default |
+| Colors | Double-click, right-click, + | Change a color; make default or remove; add one |
 | Image | ⌘Z / ⇧⌘Z | Undo / redo |
 | Editor | ⌃C (or ⌘C from the image) | Copy the marked-up image |
 | Image | Return | Go to the note |

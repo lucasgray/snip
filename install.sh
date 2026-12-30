@@ -22,7 +22,7 @@ codesign --force --options runtime --sign "$identity" "$staged"
 pkill -x Snip || true
 mkdir -p "$HOME/Applications"
 rm -rf "$bundle"
-cp -R "$staged" "$bundle"
+mv "$staged" "$bundle"
 open "$bundle"
 
 echo "Installed $bundle"

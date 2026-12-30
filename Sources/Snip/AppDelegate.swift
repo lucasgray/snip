@@ -5,6 +5,7 @@ import SnipCore
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private static let keepShotsFor: TimeInterval = 14 * 86_400
     private static let shortcuts = [
+        KeyCombo(keyCode: kVK_ANSI_4, modifiers: cmdKey | shiftKey, label: "⌘⇧4"),
         KeyCombo(keyCode: kVK_ANSI_4, modifiers: optionKey | shiftKey, label: "⌥⇧4"),
         KeyCombo(keyCode: kVK_ANSI_S, modifiers: optionKey | shiftKey, label: "⌥⇧S"),
     ]
@@ -74,7 +75,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         item.button?.target = self
         item.button?.action = #selector(statusItemClicked)
         item.button?.sendAction(on: [.leftMouseUp, .rightMouseUp])
-        item.button?.toolTip = "Take a snip (⌥⇧4). Right-click for more."
+        item.button?.toolTip = "Take a snip (⌘⇧4). Right-click for more."
 
         return item
     }
@@ -84,7 +85,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         let menu = NSMenu()
         let snip = NSMenuItem(title: "Take a Snip", action: #selector(capture), keyEquivalent: "4")
-        snip.keyEquivalentModifierMask = [.option, .shift]
+        snip.keyEquivalentModifierMask = [.command, .shift]
         snip.target = self
         menu.addItem(snip)
         menu.addItem(.separator())

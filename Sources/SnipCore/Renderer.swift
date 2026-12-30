@@ -114,6 +114,6 @@ public enum Renderer {
         )
 
         drawBubble(annotation)
-        string.draw(at: Bubble(annotation).textRect.origin)
+        string.draw(with: Bubble(annotation).textRect, options: .usesLineFragmentOrigin)
     }
 }

@@ -5,6 +5,7 @@ final class CanvasView: NSView, NSTextFieldDelegate {
     let shot: Shot
 
     var onChange: () -> Void = {}
+    var onInkKey: (Int) -> Void = { _ in }
     var onSubmit: () -> Void = {}
     var onCancel: () -> Void = {}
 
@@ -17,6 +18,29 @@ final class CanvasView: NSView, NSTextFieldDelegate {
     private var typing: Annotation?
     private var move: Move?
     private var hovered: Int?
+
+    private var ticker: Timer?
+    private var arrival = Tween(from: 1)
+    private var recolor = Tween(from: 1)
+    private var previousInk = Ink.pink
+    private var leaving: Leaving?
+    private var step: Step?
+    private var handleFades: [Int: Tween] = [:]
+
+    private struct Leaving {
+        let annotation: Annotation
+        let fade = Tween(from: 1, to: 0)
+    }
+
+    private struct Step {
+        let previous: [Annotation]
+        let progress = Tween()
+    }
+
+    private struct Layer {
+        let annotation: Annotation
+        let presence: CGFloat
+    }
 
     private struct Move {
         let index: Int
@@ -63,10 +87,13 @@ final class CanvasView: NSView, NSTextFieldDelegate {
     }
 
     func select(ink: Ink) {
+        previousInk = shownInk
+        recolor = Tween()
         self.ink = ink
         typing?.ink = ink
         textField?.textColor = ink.textColor
-        needsDisplay = true
+        (textField?.currentEditor() as? NSTextView)?.insertionPointColor = ink.textColor
+        animate()
         onChange()
     }
 
@@ -77,13 +104,15 @@ final class CanvasView: NSView, NSTextFieldDelegate {
     }
 
     @objc func undo(_ sender: Any?) {
+        step = Step(previous: history.items)
         history.undo()
-        needsDisplay = true
+        animate()
     }
 
     @objc func redo(_ sender: Any?) {
+        step = Step(previous: history.items)
         history.redo()
-        needsDisplay = true
+        animate()
     }
 
     @objc func copy(_ sender: Any?) {
@@ -104,13 +133,32 @@ final class CanvasView: NSView, NSTextFieldDelegate {
         context.clip(to: imageRect)
         context.translateBy(x: imageRect.minX, y: imageRect.minY)
         context.scaleBy(x: zoom, y: zoom)
-        visibleItems.forEach(Renderer.draw)
-        draft.map(Renderer.draw)
-        typing.map(Renderer.drawBubble)
-        typing.map(drawHandles)
 
-        for (index, item) in visibleItems.enumerated() where item.tool == .text || index == move?.index ?? hovered {
-            drawHandles(item)
+        let layers = layers
+        for layer in layers {
+            draw(layer, in: context) { Renderer.draw(layer.annotation) }
+        }
+
+        draft.map(Renderer.draw)
+
+        if let leaving {
+            let layer = Layer(annotation: leaving.annotation, presence: leaving.fade.value)
+            draw(layer, in: context) {
+                Renderer.drawBubble(leaving.annotation)
+                Renderer.draw(leaving.annotation)
+            }
+        }
+
+        if var bubble = typing {
+            bubble.ink = shownInk
+            draw(Layer(annotation: bubble, presence: arrival.value), in: context) {
+                Renderer.drawBubble(bubble)
+                drawHandles(bubble, presence: 1)
+            }
+        }
+
+        for (index, layer) in layers.enumerated() {
+            drawHandles(layer.annotation, presence: layer.presence * handlePresence(index, layer.annotation))
         }
 
         context.restoreGState()
@@ -153,6 +201,7 @@ final class CanvasView: NSView, NSTextFieldDelegate {
 
     override func mouseDown(with event: NSEvent) {
         let wasTyping = textField != nil
+        step = nil
         commitText()
         window?.makeFirstResponder(self)
 
@@ -209,13 +258,16 @@ final class CanvasView: NSView, NSTextFieldDelegate {
 
         if let tool = Tool.allCases.first(where: { $0.key == key }) { return select(tool: tool) }
 
-        if let number = Int(key), let ink = Ink(rawValue: number - 1) { return select(ink: ink) }
+        if let number = Int(key), number > 0 { return onInkKey(number - 1) }
 
         super.keyDown(with: event)
     }
 
     func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
         switch selector {
+        case #selector(NSResponder.insertNewline) where NSApp.currentEvent?.modifierFlags.contains(.shift) == true:
+            textView.insertNewlineIgnoringFieldEditor(nil)
+            return true
         case #selector(NSResponder.insertNewline), #selector(NSResponder.insertTab):
             commitText()
             window?.makeFirstResponder(self)
@@ -242,11 +294,82 @@ final class CanvasView: NSView, NSTextFieldDelegate {
         )
     }
 
-    private var visibleItems: [Annotation] {
+    private var layers: [Layer] {
         var items = history.items
         if let move { items[move.index] = move.current }
 
-        return items
+        guard let step else { return items.map { Layer(annotation: $0, presence: 1) } }
+
+        let progress = step.progress.value
+
+        return (0..<max(items.count, step.previous.count)).map { index in
+            guard items.indices.contains(index) else {
+                return Layer(annotation: step.previous[index], presence: 1 - progress)
+            }
+
+            guard step.previous.indices.contains(index) else {
+                return Layer(annotation: items[index], presence: progress)
+            }
+
+            return Layer(annotation: step.previous[index].moved(toward: items[index], by: progress), presence: 1)
+        }
+    }
+
+    private var shownInk: Ink {
+        previousInk.blended(toward: ink, by: recolor.value)
+    }
+
+    private var isAnimating: Bool {
+        arrival.isRunning
+            || recolor.isRunning
+            || leaving?.fade.isRunning == true
+            || step?.progress.isRunning == true
+            || handleFades.values.contains(where: \.isRunning)
+    }
+
+    private func animate() {
+        needsDisplay = true
+        guard ticker == nil else { return }
+
+        let timer = Timer(timeInterval: 1 / 120, repeats: true) { [weak self] timer in
+            guard let self else { return timer.invalidate() }
+
+            self.tick()
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        ticker = timer
+    }
+
+    private func tick() {
+        needsDisplay = true
+        guard !isAnimating else { return }
+
+        ticker?.invalidate()
+        ticker = nil
+        step = nil
+        leaving = nil
+        handleFades = handleFades.filter { $0.value.to > 0 }
+    }
+
+    private func draw(_ layer: Layer, in context: CGContext, content: () -> Void) {
+        guard layer.presence < 1 else { return content() }
+        guard layer.presence > 0 else { return }
+
+        let annotation = layer.annotation
+        let anchor = annotation.tool == .text
+            ? annotation.end
+            : CGPoint(x: (annotation.start.x + annotation.end.x) / 2, y: (annotation.start.y + annotation.end.y) / 2)
+        let scale = 0.8 + 0.2 * layer.presence
+
+        context.saveGState()
+        context.translateBy(x: anchor.x, y: anchor.y)
+        context.scaleBy(x: scale, y: scale)
+        context.translateBy(x: -anchor.x, y: -anchor.y)
+        context.setAlpha(layer.presence)
+        context.beginTransparencyLayer(auxiliaryInfo: nil)
+        content()
+        context.endTransparencyLayer()
+        context.restoreGState()
     }
 
     private func grab(at point: CGPoint) -> Move? {
@@ -262,12 +385,26 @@ final class CanvasView: NSView, NSTextFieldDelegate {
     private func hover(_ index: Int?) {
         guard hovered != index else { return }
 
+        for (changed, target) in [(hovered, 0), (index, 1)] as [(Int?, CGFloat)] {
+            guard let changed else { continue }
+
+            handleFades[changed] = Tween(from: handleFades[changed]?.value ?? 0, to: target)
+        }
+
         hovered = index
-        needsDisplay = true
+        animate()
     }
 
-    private func drawHandles(_ annotation: Annotation) {
-        let radius = 5 / zoom
+    private func handlePresence(_ index: Int, _ annotation: Annotation) -> CGFloat {
+        if annotation.tool == .text { return 1 }
+
+        return handleFades[index]?.value ?? (index == move?.index ? 1 : 0)
+    }
+
+    private func drawHandles(_ annotation: Annotation, presence: CGFloat) {
+        guard presence > 0 else { return }
+
+        let radius = 5 / zoom * presence
 
         for handle in annotation.handles {
             let circle = NSBezierPath(ovalIn: CGRect(
@@ -276,7 +413,7 @@ final class CanvasView: NSView, NSTextFieldDelegate {
                 width: radius * 2,
                 height: radius * 2
             ))
-            circle.lineWidth = 2.5 / zoom
+            circle.lineWidth = 2.5 / zoom * presence
 
             NSColor.white.setFill()
             annotation.ink.color.setStroke()
@@ -293,7 +430,10 @@ final class CanvasView: NSView, NSTextFieldDelegate {
         field.drawsBackground = false
         field.textColor = ink.textColor
         field.delegate = self
-        field.cell?.isScrollable = true
+        field.usesSingleLineMode = false
+        field.maximumNumberOfLines = 0
+        field.cell?.wraps = true
+        field.cell?.isScrollable = false
 
         typing = Annotation(
             tool: .text,
@@ -302,8 +442,10 @@ final class CanvasView: NSView, NSTextFieldDelegate {
             end: tip
         )
         textField = field
+        arrival = Tween()
         addSubview(field)
         sizeTextField()
+        animate()
         window?.makeFirstResponder(field)
         (field.currentEditor() as? NSTextView)?.insertionPointColor = ink.textColor
     }
@@ -311,7 +453,11 @@ final class CanvasView: NSView, NSTextFieldDelegate {
     private func sizeTextField() {
         guard let textField, var typing else { return }
 
+        let oldHeight = Bubble(typing).body.height
         typing.text = textField.stringValue
+
+        let growth = Bubble(typing).body.height - oldHeight
+        typing.start.y += typing.start.y >= typing.end.y ? growth / 2 : -growth / 2
         typing = Bubble.fitted(typing, in: shot.size)
         self.typing = typing
 
@@ -326,12 +472,21 @@ final class CanvasView: NSView, NSTextFieldDelegate {
     }
 
     private func commitText() {
-        if let typing { history.add(typing) }
+        guard let typing, typing.isVisible else { return discardText() }
 
-        discardText()
+        history.add(typing)
+        endTyping()
     }
 
     private func discardText() {
+        guard let typing else { return }
+
+        leaving = Leaving(annotation: typing)
+        endTyping()
+        animate()
+    }
+
+    private func endTyping() {
         let field = textField
         textField = nil
         typing = nil

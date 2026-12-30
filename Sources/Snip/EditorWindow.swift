@@ -9,7 +9,11 @@ final class EditorWindow: NSWindow {
     }
 }
 
-final class EditorWindowController: NSObject, NSTextViewDelegate, NSSearchFieldDelegate {
+final class NoteView: NSTextView {
+    override func changeColor(_ sender: Any?) {}
+}
+
+final class EditorWindowController: NSObject, NSWindowDelegate, NSTextViewDelegate, NSSearchFieldDelegate {
     private static let sidebarWidth: CGFloat = 300
     private static let toolbarHeight: CGFloat = 48
     private static let padding: CGFloat = 16
@@ -21,11 +25,13 @@ final class EditorWindowController: NSObject, NSTextViewDelegate, NSSearchFieldD
 
     private let targets = TargetList()
     private let search = NSSearchField()
-    private let note = NSTextView()
+    private let note = NoteView()
     private let sendButton = NSButton(title: "Send  ↩", target: nil, action: nil)
 
     private var toolButtons: [NSButton] = []
-    private var inkButtons: [NSButton] = []
+    private var shownTool: Tool?
+    private var isClosing = false
+    private let paletteBar = PaletteBar(palette: Palette())
 
     init(shot: Shot, sender: Sender) {
         self.sender = sender
@@ -45,6 +51,7 @@ final class EditorWindowController: NSObject, NSTextViewDelegate, NSSearchFieldD
         window.backgroundColor = .white
         window.isReleasedWhenClosed = false
         window.level = .floating
+        window.delegate = self
         window.contentMinSize = NSSize(width: 760, height: 440)
         window.contentView = makeContent()
         window.onKey = { [weak self] in self?.handle($0) ?? false }
@@ -54,6 +61,11 @@ final class EditorWindowController: NSObject, NSTextViewDelegate, NSSearchFieldD
         canvas.onCancel = { [weak self] in self?.close() }
         targets.onChange = { [weak self] in self?.refreshSendButton() }
 
+        canvas.onInkKey = { [weak self] in self?.paletteBar.select(at: $0) }
+        paletteBar.onSelect = { [weak self] in self?.canvas.select(ink: $0) }
+        paletteBar.onEdit = { [weak self] in self?.window.makeFirstResponder(self?.canvas) }
+        paletteBar.select(at: 0)
+
         refreshToolbar()
         refreshSendButton()
     }
@@ -61,12 +73,23 @@ final class EditorWindowController: NSObject, NSTextViewDelegate, NSSearchFieldD
     func present() {
         NSApp.activate(ignoringOtherApps: true)
         window.center()
-        window.makeKeyAndOrderFront(nil)
+        Motion.show(window, slidingFrom: -Motion.slide) { window.makeKeyAndOrderFront(nil) }
         window.makeFirstResponder(canvas)
     }
 
     func close() {
-        window.orderOut(nil)
+        guard !isClosing else { return }
+
+        isClosing = true
+        window.ignoresMouseEvents = true
+        paletteBar.closePicker()
+        Motion.hide(window)
+    }
+
+    func windowShouldClose(_ sender: NSWindow) -> Bool {
+        close()
+
+        return false
     }
 
     func show(targets: [Target]) {
@@ -141,6 +164,7 @@ final class EditorWindowController: NSObject, NSTextViewDelegate, NSSearchFieldD
     }
 
     @objc private func send() {
+        guard !isClosing else { return }
         guard let target = targets.selected, let png = canvas.png() else { return NSSound.beep() }
 
         do {
@@ -157,29 +181,31 @@ final class EditorWindowController: NSObject, NSTextViewDelegate, NSSearchFieldD
         window.makeFirstResponder(canvas)
     }
 
-    @objc private func inkClicked(_ button: NSButton) {
-        canvas.select(ink: Ink.allCases[button.tag])
-    }
-
     private func focusNote() {
         window.makeFirstResponder(note)
     }
 
     private func refreshToolbar() {
+        guard shownTool != canvas.tool else { return }
+
         for button in toolButtons {
-            let isSelected = Tool.allCases[button.tag] == canvas.tool
+            let tool = Tool.allCases[button.tag]
+            let isSelected = tool == canvas.tool
+            if isSelected || tool == shownTool { Motion.crossfade(button) }
+
             button.contentTintColor = isSelected ? .white : .labelColor
             button.layer?.backgroundColor = isSelected ? NSColor.controlAccentColor.cgColor : nil
         }
 
-        for button in inkButtons {
-            let isSelected = Ink.allCases[button.tag] == canvas.ink
-            button.layer?.borderWidth = isSelected ? 2.5 : 0
-        }
+        shownTool = canvas.tool
     }
 
     private func refreshSendButton() {
-        sendButton.isEnabled = targets.selected != nil
+        let canSend = targets.selected != nil
+        guard sendButton.isEnabled != canSend else { return }
+
+        Motion.crossfade(sendButton)
+        sendButton.isEnabled = canSend
     }
 
     private static func frame(for shot: Shot) -> NSRect {
@@ -242,23 +268,7 @@ final class EditorWindowController: NSObject, NSTextViewDelegate, NSSearchFieldD
             return button
         }
 
-        inkButtons = Ink.allCases.enumerated().map { index, ink in
-            let button = NSButton(title: "", target: self, action: #selector(inkClicked))
-            button.tag = index
-            button.isBordered = false
-            button.wantsLayer = true
-            button.layer?.cornerRadius = 10
-            button.layer?.backgroundColor = ink.color.cgColor
-            button.layer?.borderColor = .black
-            button.toolTip = "\(ink.name) (\(index + 1))"
-            button.setAccessibilityLabel(ink.name)
-            button.widthAnchor.constraint(equalToConstant: 20).isActive = true
-            button.heightAnchor.constraint(equalToConstant: 20).isActive = true
-
-            return button
-        }
-
-        let toolbar = NSStackView(views: toolButtons + inkButtons)
+        let toolbar = NSStackView(views: toolButtons + [paletteBar])
         toolbar.spacing = 6
         toolButtons.last.map { toolbar.setCustomSpacing(20, after: $0) }
 

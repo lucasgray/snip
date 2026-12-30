@@ -7,7 +7,7 @@ enum Toast {
 
     static func show(_ message: String) {
         hide?.cancel()
-        panel?.orderOut(nil)
+        if let panel, panel.isVisible { Motion.hide(panel) }
 
         let label = NSTextField(labelWithString: message)
         label.font = Typeface.rounded(13, .semibold)
@@ -41,10 +41,10 @@ enum Toast {
         panel.isReleasedWhenClosed = false
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         panel.contentView = background
-        panel.orderFrontRegardless()
+        Motion.show(panel, slidingFrom: Motion.slide) { panel.orderFrontRegardless() }
         self.panel = panel
 
-        let work = DispatchWorkItem { panel.orderOut(nil) }
+        let work = DispatchWorkItem { Motion.hide(panel) }
         hide = work
         DispatchQueue.main.asyncAfter(deadline: .now() + 3.5, execute: work)
     }

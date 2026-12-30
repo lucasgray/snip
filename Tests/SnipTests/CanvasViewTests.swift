@@ -9,6 +9,7 @@ final class CanvasViewTests: XCTestCase {
     private var canvas: CanvasView!
 
     override func setUpWithError() throws {
+        Motion.isReduced = { true }
         let file = FileManager.default.temporaryDirectory.appending(path: "canvas-\(UUID().uuidString).png")
         try blankPNG(width: 600, height: 400).write(to: file)
         defer { try? FileManager.default.removeItem(at: file) }
@@ -44,6 +45,28 @@ final class CanvasViewTests: XCTestCase {
         saveSnapshot("moved")
     }
 
+    func testExtraLinesGrowTheBubbleAwayFromItsTip() throws {
+        canvas.select(tool: .text)
+        try click(CGPoint(x: 200, y: 60))
+        try type("Make this bigger")
+        let editor = try XCTUnwrap(window.firstResponder as? NSTextView)
+        editor.insertNewlineIgnoringFieldEditor(nil)
+        try type("and move it up")
+        editor.insertNewlineIgnoringFieldEditor(nil)
+        try type("please")
+        saveSnapshot("lines-typing")
+
+        let png = try XCTUnwrap(canvas.png())
+        let bubble = try XCTUnwrap(canvas.history.items.first)
+        XCTAssertEqual(bubble.text, "Make this bigger\nand move it up\nplease")
+        XCTAssertGreaterThan(Bubble(bubble).body.height, 70)
+        XCTAssertGreaterThan(Bubble(bubble).body.minY, 60)
+
+        if let folder = ProcessInfo.processInfo.environment["SNIP_SNAPSHOTS"] {
+            try png.write(to: URL(fileURLWithPath: folder).appending(path: "lines-export.png"))
+        }
+    }
+
     func testDrawingThenMovingAnArrow() throws {
         try drag(CGPoint(x: 100, y: 100), CGPoint(x: 300, y: 100))
         try drag(CGPoint(x: 200, y: 100), CGPoint(x: 200, y: 180))
@@ -54,6 +77,42 @@ final class CanvasViewTests: XCTestCase {
 
         canvas.undo(nil)
         XCTAssertEqual(canvas.history.items[0].start, CGPoint(x: 100, y: 100))
+    }
+
+    func testBubblesAndUndoEaseInOver200Milliseconds() throws {
+        var time = 0.0
+        let realNow = Motion.now
+        Motion.now = { time }
+        Motion.isReduced = { false }
+        defer { Motion.now = realNow }
+
+        canvas.select(tool: .text)
+        try click(CGPoint(x: 200, y: 100))
+        XCTAssertEqual(inkedPixels(), 0)
+        time = 0.05
+        let early = inkedPixels()
+        saveSnapshot("motion-early")
+        time = 0.1
+        let middle = inkedPixels()
+        time = 0.2
+        let settled = inkedPixels()
+        XCTAssertGreaterThan(early, 0)
+        XCTAssertGreaterThan(middle, early)
+        XCTAssertGreaterThan(settled, middle)
+
+        try type("Hi")
+        XCTAssertNotNil(canvas.png())
+        XCTAssertEqual(canvas.history.items.count, 1)
+        let committed = inkedPixels()
+
+        canvas.undo(nil)
+        XCTAssertTrue(canvas.history.items.isEmpty)
+        time = 0.3
+        saveSnapshot("motion-undo")
+        XCTAssertLessThan(inkedPixels(), committed)
+        XCTAssertGreaterThan(inkedPixels(), 0)
+        time = 0.4
+        XCTAssertEqual(inkedPixels(), 0)
     }
 
     func testDrawingInsideABoxKeepsTheBox() throws {
@@ -86,6 +145,21 @@ final class CanvasViewTests: XCTestCase {
             with: type, location: point, modifierFlags: [], timestamp: 0,
             windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1
         ))
+    }
+
+    private func inkedPixels() -> Int {
+        guard let bitmap = canvas.bitmapImageRepForCachingDisplay(in: canvas.bounds) else { return 0 }
+
+        canvas.cacheDisplay(in: canvas.bounds, to: bitmap)
+        var count = 0
+
+        for x in stride(from: 4, to: bitmap.pixelsWide - 4, by: 3) {
+            for y in stride(from: 4, to: bitmap.pixelsHigh - 4, by: 3) {
+                if let color = bitmap.colorAt(x: x, y: y), color.alphaComponent > 0.05 { count += 1 }
+            }
+        }
+
+        return count
     }
 
     private func saveSnapshot(_ name: String) {

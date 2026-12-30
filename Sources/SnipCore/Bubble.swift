@@ -12,7 +12,8 @@ public struct Bubble {
 
     public init(_ annotation: Annotation) {
         let size = (annotation.text as NSString).size(withAttributes: [.font: Renderer.font()])
-        let height = ceil(Renderer.font().ascender - Renderer.font().descender)
+        let lineHeight = ceil(Renderer.font().ascender - Renderer.font().descender)
+        let height = lineHeight * CGFloat(annotation.text.components(separatedBy: "\n").count)
 
         textRect = CGRect(
             x: annotation.start.x,
