@@ -1,0 +1,5 @@
+{
+  "name": "snip",
+  "owner": { "name": "Snip" },
+  "plugins": [{ "name": "snip", "source": "./mod", "description": "Receives screenshots from the Snip Mac app" }]
+}

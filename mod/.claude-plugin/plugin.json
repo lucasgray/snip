@@ -1,0 +1,5 @@
+{
+  "name": "snip",
+  "version": "0.1.0",
+  "description": "Receives screenshots from the Snip Mac app and submits them to this session"
+}
