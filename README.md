@@ -29,9 +29,9 @@ Snip reads the session records Claude Code and the Claude desktop app keep on di
 | --- | --- | --- |
 | Anywhere | ⌘⇧4, ⌥⇧4, ⌥⇧S, or click the scissors in the menu bar | Take a snip (Space switches to whole windows) |
 | Image | A, T, S, B | Arrow, text bubble, strikeout, box |
-| Text bubble | Return / ⇧Return | Finish / new line |
+| Text bubble | Return / ⇧Return | Finish / new line (long lines wrap; the image grows if a bubble needs room) |
 | Image | Drag a mark | Move it (grab a box by its outline) |
-| Image | Drag a handle | Re-point a bubble or arrow, resize a box or strikeout |
+| Image | Drag a handle | Re-point a bubble or arrow, resize a box or strikeout, change a bubble's width |
 | Image | 1 to 9 | Pick a color; the first one is the default |
 | Colors | Double-click, right-click, + | Change a color; make default or remove; add one |
 | Image | ⌘Z / ⇧⌘Z | Undo / redo |

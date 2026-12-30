@@ -31,19 +31,29 @@ public enum Tool: String, CaseIterable {
     }
 }
 
-public struct Annotation {
+public struct Annotation: Equatable {
     public var tool: Tool
     public var ink: Ink
     public var start: CGPoint
     public var end: CGPoint
     public var text: String
+    public var wrapWidth: CGFloat
+    public var isResized = false
 
-    public init(tool: Tool, ink: Ink, start: CGPoint, end: CGPoint, text: String = "") {
+    public init(
+        tool: Tool,
+        ink: Ink,
+        start: CGPoint,
+        end: CGPoint,
+        text: String = "",
+        wrapWidth: CGFloat = .greatestFiniteMagnitude
+    ) {
         self.tool = tool
         self.ink = ink
         self.start = start
         self.end = end
         self.text = text
+        self.wrapWidth = wrapWidth
     }
 
     public func moved(toward other: Annotation, by amount: CGFloat) -> Annotation {
@@ -52,6 +62,12 @@ public struct Annotation {
         moved.start.y = start.y + (other.start.y - start.y) * amount
         moved.end.x = end.x + (other.end.x - end.x) * amount
         moved.end.y = end.y + (other.end.y - end.y) * amount
+
+        if wrapWidth != other.wrapWidth {
+            let width = Bubble(self).textRect.width
+            moved.wrapWidth = width + (Bubble(other).textRect.width - width) * amount
+            moved.isResized = true
+        }
 
         return moved
     }

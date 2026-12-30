@@ -1,7 +1,7 @@
 import AppKit
 
 public enum Grip {
-    case whole, start, end, startXEndY, endXStartY
+    case whole, start, end, startXEndY, endXStartY, leftEdge, rightEdge
 
     static let handleRadius: CGFloat = 12
     static let lineRadius: CGFloat = 9
@@ -15,7 +15,11 @@ extension Annotation {
     public var handles: [(grip: Grip, point: CGPoint)] {
         switch tool {
         case .text:
-            [(.end, end)]
+            [
+                (.end, end),
+                (.rightEdge, CGPoint(x: Bubble(self).body.maxX, y: Bubble(self).body.midY)),
+                (.leftEdge, CGPoint(x: Bubble(self).body.minX, y: Bubble(self).body.midY)),
+            ]
         case .arrow, .strike:
             [(.end, drawnEnd), (.start, start)]
         case .box:
@@ -37,14 +41,14 @@ extension Annotation {
         return isOnBody(point) ? .whole : nil
     }
 
-    public func moved(_ grip: Grip, by offset: CGVector, in size: CGSize) -> Annotation {
+    public func moved(_ grip: Grip, by offset: CGVector, in canvas: CGRect) -> Annotation {
         var moved = self
         moved.end = drawnEnd
 
         switch grip {
         case .whole where tool == .text:
             moved.start = start + offset
-            return Bubble.fitted(moved, in: size)
+            return Bubble.fitted(moved, in: canvas)
         case .whole:
             moved.start = start + offset
             moved.end = drawnEnd + offset
@@ -58,6 +62,8 @@ extension Annotation {
         case .endXStartY:
             moved.end.x += offset.dx
             moved.start.y += offset.dy
+        case .leftEdge, .rightEdge:
+            return Bubble.resized(self, by: offset.dx, isLeftEdge: grip == .leftEdge, in: canvas)
         }
 
         return moved

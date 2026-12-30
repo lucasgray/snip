@@ -15,7 +15,8 @@ final class CanvasView: NSView, NSTextFieldDelegate {
 
     private var draft: Annotation?
     private var textField: NSTextField?
-    private var typing: Annotation?
+    private let textBox = NSView()
+    private(set) var typing: Annotation?
     private var move: Move?
     private var hovered: Int?
 
@@ -23,6 +24,9 @@ final class CanvasView: NSView, NSTextFieldDelegate {
     private var arrival = Tween(from: 1)
     private var recolor = Tween(from: 1)
     private var previousInk = Ink.pink
+    private var growth = Tween(from: 1)
+    private var previousCanvas: CGRect
+    private var targetCanvas: CGRect
     private var leaving: Leaving?
     private var step: Step?
     private var handleFades: [Int: Tween] = [:]
@@ -52,6 +56,8 @@ final class CanvasView: NSView, NSTextFieldDelegate {
 
     init(shot: Shot) {
         self.shot = shot
+        previousCanvas = CGRect(origin: .zero, size: shot.size)
+        targetCanvas = previousCanvas
         super.init(frame: .zero)
     }
 
@@ -64,12 +70,27 @@ final class CanvasView: NSView, NSTextFieldDelegate {
 
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
-    private var zoom: CGFloat {
-        min(1, bounds.width / shot.size.width, bounds.height / shot.size.height)
+    private var canvas: CGRect {
+        let amount = growth.value
+
+        return CGRect(
+            x: previousCanvas.minX + (targetCanvas.minX - previousCanvas.minX) * amount,
+            y: previousCanvas.minY + (targetCanvas.minY - previousCanvas.minY) * amount,
+            width: previousCanvas.width + (targetCanvas.width - previousCanvas.width) * amount,
+            height: previousCanvas.height + (targetCanvas.height - previousCanvas.height) * amount
+        )
     }
 
-    private var imageRect: CGRect {
-        let size = CGSize(width: shot.size.width * zoom, height: shot.size.height * zoom)
+    private var zoom: CGFloat {
+        min(1, bounds.width / canvas.width, bounds.height / canvas.height)
+    }
+
+    private var origin: CGPoint {
+        CGPoint(x: canvasRect.minX - canvas.minX * zoom, y: canvasRect.minY - canvas.minY * zoom)
+    }
+
+    private var canvasRect: CGRect {
+        let size = CGSize(width: canvas.width * zoom, height: canvas.height * zoom)
 
         return CGRect(
             x: (bounds.width - size.width) / 2,
@@ -106,12 +127,14 @@ final class CanvasView: NSView, NSTextFieldDelegate {
     @objc func undo(_ sender: Any?) {
         step = Step(previous: history.items)
         history.undo()
+        fitCanvas()
         animate()
     }
 
     @objc func redo(_ sender: Any?) {
         step = Step(previous: history.items)
         history.redo()
+        fitCanvas()
         animate()
     }
 
@@ -127,12 +150,11 @@ final class CanvasView: NSView, NSTextFieldDelegate {
         guard let context = NSGraphicsContext.current?.cgContext else { return }
 
         context.interpolationQuality = .high
-        context.draw(shot.image, in: imageRect)
-
         context.saveGState()
-        context.clip(to: imageRect)
-        context.translateBy(x: imageRect.minX, y: imageRect.minY)
+        context.clip(to: move?.original.tool == .text ? bounds : canvasRect)
+        context.translateBy(x: origin.x, y: origin.y)
         context.scaleBy(x: zoom, y: zoom)
+        context.draw(shot.image, in: CGRect(origin: .zero, size: shot.size))
 
         let layers = layers
         for layer in layers {
@@ -153,22 +175,27 @@ final class CanvasView: NSView, NSTextFieldDelegate {
             bubble.ink = shownInk
             draw(Layer(annotation: bubble, presence: arrival.value), in: context) {
                 Renderer.drawBubble(bubble)
-                drawHandles(bubble, presence: 1)
+                drawHandles(bubble, presence: 1, hover: 1)
             }
         }
 
         for (index, layer) in layers.enumerated() {
-            drawHandles(layer.annotation, presence: layer.presence * handlePresence(index, layer.annotation))
+            drawHandles(layer.annotation, presence: layer.presence, hover: handlePresence(index))
         }
 
         context.restoreGState()
 
         context.setStrokeColor(CGColor(gray: 0, alpha: 0.14))
-        context.stroke(imageRect.insetBy(dx: 0.5, dy: 0.5), width: 1)
+        context.stroke(canvasRect.insetBy(dx: 0.5, dy: 0.5), width: 1)
+    }
+
+    override func setFrameSize(_ newSize: NSSize) {
+        super.setFrameSize(newSize)
+        placeTextField()
     }
 
     override func resetCursorRects() {
-        addCursorRect(imageRect, cursor: tool == .text ? .iBeam : .crosshair)
+        addCursorRect(canvasRect, cursor: tool == .text ? .iBeam : .crosshair)
     }
 
     override func updateTrackingAreas() {
@@ -182,15 +209,15 @@ final class CanvasView: NSView, NSTextFieldDelegate {
     }
 
     override func mouseMoved(with event: NSEvent) {
-        guard imageRect.contains(convert(event.locationInWindow, from: nil)) else { return hover(nil) }
+        guard canvasRect.contains(convert(event.locationInWindow, from: nil)) else { return hover(nil) }
 
         let target = grab(at: imagePoint(event))
         hover(target?.index)
 
-        if target != nil {
-            NSCursor.openHand.set()
-        } else {
-            (tool == .text ? NSCursor.iBeam : NSCursor.crosshair).set()
+        switch target?.grip {
+        case .leftEdge, .rightEdge: NSCursor.resizeLeftRight.set()
+        case .some: NSCursor.openHand.set()
+        case nil: (tool == .text ? NSCursor.iBeam : NSCursor.crosshair).set()
         }
     }
 
@@ -209,7 +236,7 @@ final class CanvasView: NSView, NSTextFieldDelegate {
 
         if let grabbed = grab(at: point) {
             move = grabbed
-            NSCursor.closedHand.set()
+            if grabbed.grip != .leftEdge, grabbed.grip != .rightEdge { NSCursor.closedHand.set() }
             return
         }
 
@@ -227,7 +254,7 @@ final class CanvasView: NSView, NSTextFieldDelegate {
 
         if let move {
             let offset = CGVector(dx: point.x - move.origin.x, dy: point.y - move.origin.y)
-            self.move?.current = move.original.moved(move.grip, by: offset, in: shot.size)
+            self.move?.current = move.original.moved(move.grip, by: offset, in: canvas)
         }
 
         needsDisplay = true
@@ -236,12 +263,13 @@ final class CanvasView: NSView, NSTextFieldDelegate {
     override func mouseUp(with event: NSEvent) {
         if let draft { history.add(draft) }
 
-        if let move, move.current.start != move.original.start || move.current.end != move.original.end {
+        if let move, move.current != move.original {
             history.replace(at: move.index, with: move.current)
         }
 
         draft = nil
         move = nil
+        fitCanvas()
         needsDisplay = true
         mouseMoved(with: event)
     }
@@ -289,8 +317,8 @@ final class CanvasView: NSView, NSTextFieldDelegate {
         let point = convert(event.locationInWindow, from: nil)
 
         return CGPoint(
-            x: min(max((point.x - imageRect.minX) / zoom, 0), shot.size.width),
-            y: min(max((point.y - imageRect.minY) / zoom, 0), shot.size.height)
+            x: min(max((point.x - origin.x) / zoom, canvas.minX), canvas.maxX),
+            y: min(max((point.y - origin.y) / zoom, canvas.minY), canvas.maxY)
         )
     }
 
@@ -322,6 +350,7 @@ final class CanvasView: NSView, NSTextFieldDelegate {
     private var isAnimating: Bool {
         arrival.isRunning
             || recolor.isRunning
+            || growth.isRunning
             || leaving?.fade.isRunning == true
             || step?.progress.isRunning == true
             || handleFades.values.contains(where: \.isRunning)
@@ -341,6 +370,7 @@ final class CanvasView: NSView, NSTextFieldDelegate {
     }
 
     private func tick() {
+        placeTextField()
         needsDisplay = true
         guard !isAnimating else { return }
 
@@ -395,18 +425,17 @@ final class CanvasView: NSView, NSTextFieldDelegate {
         animate()
     }
 
-    private func handlePresence(_ index: Int, _ annotation: Annotation) -> CGFloat {
-        if annotation.tool == .text { return 1 }
-
-        return handleFades[index]?.value ?? (index == move?.index ? 1 : 0)
+    private func handlePresence(_ index: Int) -> CGFloat {
+        handleFades[index]?.value ?? (index == move?.index ? 1 : 0)
     }
 
-    private func drawHandles(_ annotation: Annotation, presence: CGFloat) {
-        guard presence > 0 else { return }
-
-        let radius = 5 / zoom * presence
-
+    private func drawHandles(_ annotation: Annotation, presence: CGFloat, hover: CGFloat) {
         for handle in annotation.handles {
+            let isAlwaysShown = annotation.tool == .text && handle.grip == .end
+            let presence = isAlwaysShown ? presence : presence * hover
+            guard presence > 0 else { continue }
+
+            let radius = 5 / zoom * presence
             let circle = NSBezierPath(ovalIn: CGRect(
                 x: handle.point.x - radius,
                 y: handle.point.y - radius,
@@ -424,7 +453,7 @@ final class CanvasView: NSView, NSTextFieldDelegate {
 
     private func beginText(pointingAt tip: CGPoint) {
         let field = NSTextField()
-        field.font = NSFont(descriptor: Renderer.font().fontDescriptor, size: Renderer.font().pointSize * zoom)
+        field.font = Renderer.font()
         field.isBordered = false
         field.focusRingType = .none
         field.drawsBackground = false
@@ -435,15 +464,18 @@ final class CanvasView: NSView, NSTextFieldDelegate {
         field.cell?.wraps = true
         field.cell?.isScrollable = false
 
+        let start = Bubble.textStart(pointingAt: tip, in: targetCanvas)
         typing = Annotation(
             tool: .text,
             ink: ink,
-            start: Bubble.textStart(pointingAt: tip, in: shot.size),
-            end: tip
+            start: start,
+            end: tip,
+            wrapWidth: Bubble.wrapWidth(from: start, in: targetCanvas)
         )
         textField = field
         arrival = Tween()
-        addSubview(field)
+        textBox.addSubview(field)
+        addSubview(textBox)
         sizeTextField()
         animate()
         window?.makeFirstResponder(field)
@@ -453,22 +485,45 @@ final class CanvasView: NSView, NSTextFieldDelegate {
     private func sizeTextField() {
         guard let textField, var typing else { return }
 
-        let oldHeight = Bubble(typing).body.height
+        let old = typing
         typing.text = textField.stringValue
 
-        let growth = Bubble(typing).body.height - oldHeight
-        typing.start.y += typing.start.y >= typing.end.y ? growth / 2 : -growth / 2
-        typing = Bubble.fitted(typing, in: shot.size)
+        typing = Bubble.growingAwayFromTip(typing, from: old)
+        typing = Bubble.fittedAcross(typing, in: targetCanvas)
         self.typing = typing
 
-        let text = Bubble(typing).textRect
-        textField.frame = CGRect(
-            x: imageRect.minX + text.minX * zoom - 2,
-            y: imageRect.minY + text.minY * zoom,
-            width: text.width * zoom + 12,
-            height: text.height * zoom
-        )
+        fitCanvas()
+        placeTextField()
         needsDisplay = true
+    }
+
+    private func placeTextField() {
+        guard let textField, let typing else { return }
+
+        let text = Bubble(typing).textRect
+        let size = CGSize(
+            width: Bubble.wraps(typing) ? typing.wrapWidth + 4 : text.width + 12,
+            height: text.height
+        )
+        textBox.frame = CGRect(
+            x: origin.x + (text.minX - 2) * zoom,
+            y: origin.y + text.minY * zoom,
+            width: size.width * zoom,
+            height: size.height * zoom
+        )
+        textBox.setBoundsSize(size)
+        textField.frame = CGRect(origin: .zero, size: size)
+    }
+
+    private func fitCanvas() {
+        let target = Bubble.canvas(for: shot.size, holding: history.items + [typing].compactMap { $0 })
+        guard target != targetCanvas else { return }
+
+        previousCanvas = canvas
+        targetCanvas = target
+        growth = Tween()
+        window?.invalidateCursorRects(for: self)
+        animate()
     }
 
     private func commitText() {
@@ -491,6 +546,8 @@ final class CanvasView: NSView, NSTextFieldDelegate {
         textField = nil
         typing = nil
         field?.removeFromSuperview()
+        textBox.removeFromSuperview()
+        fitCanvas()
         needsDisplay = true
     }
 }

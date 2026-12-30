@@ -125,7 +125,7 @@ final class SnipCoreTests: XCTestCase {
         XCTAssertEqual(bubble.grip(at: CGPoint(x: 120, y: 200)), .whole)
         XCTAssertNil(bubble.grip(at: CGPoint(x: 400, y: 20)))
 
-        let moved = bubble.moved(.whole, by: CGVector(dx: 30, dy: 10), in: size)
+        let moved = bubble.moved(.whole, by: CGVector(dx: 30, dy: 10), in: CGRect(origin: .zero, size: size))
         XCTAssertEqual(moved.start, CGPoint(x: 130, y: 210))
         XCTAssertEqual(moved.end, bubble.end)
     }
@@ -139,7 +139,7 @@ final class SnipCoreTests: XCTestCase {
         XCTAssertEqual(arrow.grip(at: CGPoint(x: 200, y: 105)), .whole)
         XCTAssertNil(arrow.grip(at: CGPoint(x: 200, y: 130)))
 
-        let moved = arrow.moved(.whole, by: CGVector(dx: 10, dy: -20), in: size)
+        let moved = arrow.moved(.whole, by: CGVector(dx: 10, dy: -20), in: CGRect(origin: .zero, size: size))
         XCTAssertEqual(moved.start, CGPoint(x: 110, y: 80))
         XCTAssertEqual(moved.end, CGPoint(x: 310, y: 80))
     }
@@ -152,7 +152,7 @@ final class SnipCoreTests: XCTestCase {
         XCTAssertEqual(box.grip(at: CGPoint(x: 200, y: 300)), .whole)
         XCTAssertNil(box.grip(at: CGPoint(x: 200, y: 200)))
 
-        let resized = box.moved(.startXEndY, by: CGVector(dx: -20, dy: -30), in: size)
+        let resized = box.moved(.startXEndY, by: CGVector(dx: -20, dy: -30), in: CGRect(origin: .zero, size: size))
         XCTAssertEqual(resized.start, CGPoint(x: 80, y: 300))
         XCTAssertEqual(resized.end, CGPoint(x: 300, y: 70))
     }
@@ -162,9 +162,9 @@ final class SnipCoreTests: XCTestCase {
 
         for corner in [CGPoint(x: 0, y: 0), CGPoint(x: 400, y: 300), CGPoint(x: 400, y: 0)] {
             let bubble = Annotation(
-                tool: .text, ink: .pink, start: Bubble.textStart(pointingAt: corner, in: size), end: corner, text: "Make this bigger"
+                tool: .text, ink: .pink, start: Bubble.textStart(pointingAt: corner, in: CGRect(origin: .zero, size: size)), end: corner, text: "Make this bigger"
             )
-            let fitted = Bubble.fitted(bubble, in: size)
+            let fitted = Bubble.fitted(bubble, in: CGRect(origin: .zero, size: size))
 
             XCTAssertTrue(CGRect(origin: .zero, size: size).contains(Bubble(fitted).body))
             XCTAssertEqual(fitted.end, corner)

@@ -34,11 +34,14 @@ public enum Renderer {
     }
 
     public static func png(image: CGImage, scale: CGFloat, annotations: [Annotation]) -> Data? {
+        let size = CGSize(width: CGFloat(image.width) / scale, height: CGFloat(image.height) / scale)
+        let canvas = Bubble.canvas(for: size, holding: annotations)
+
         guard
             let context = CGContext(
                 data: nil,
-                width: image.width,
-                height: image.height,
+                width: Int((canvas.width * scale).rounded()),
+                height: Int((canvas.height * scale).rounded()),
                 bitsPerComponent: 8,
                 bytesPerRow: 0,
                 space: CGColorSpace(name: CGColorSpace.sRGB)!,
@@ -46,6 +49,12 @@ public enum Renderer {
             )
         else { return nil }
 
+        if canvas.size != size {
+            context.setFillColor(.white)
+            context.fill(CGRect(x: 0, y: 0, width: context.width, height: context.height))
+        }
+
+        context.translateBy(x: -canvas.minX * scale, y: -canvas.minY * scale)
         context.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
         context.scaleBy(x: scale, y: scale)
 
